@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime
 import os
 from pathlib import Path
+import random
 import sys
 import tempfile
 import time
@@ -12,7 +13,7 @@ if sys.platform.startswith("win"):
 
 import gradio as gr
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel, Field
 
 
@@ -110,6 +111,45 @@ def _format_markdown_report(data: ClassAssessment) -> str:
     return "\n".join(lines)
 
 
+def _generate_with_retry(
+    client: genai.Client,
+    contents: list,
+    config: types.GenerateContentConfig,
+    on_retry=None,
+):
+    models_to_try = ["gemini-3.8-flash", "gemini-2.5-flash"]
+    max_retries_per_model = 4
+
+    for model_name in models_to_try:
+        for attempt in range(max_retries_per_model):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except errors.ServerError as exc:
+                is_503 = (
+                    getattr(exc, "code", None) == 503
+                    or "503" in str(exc)
+                    or "UNAVAILABLE" in str(exc)
+                )
+                if not is_503:
+                    raise
+
+                delay = min(30.0, (2 ** attempt) * 2.0 + random.uniform(0.2, 1.0))
+                if attempt < max_retries_per_model - 1:
+                    if on_retry:
+                        on_retry(model_name, attempt + 1, delay)
+                    time.sleep(delay)
+                elif model_name != models_to_try[-1]:
+                    if on_retry:
+                        on_retry(model_name, attempt + 1, 0.0, switching=True)
+                    break
+                else:
+                    raise
+
+
 def assess_class_recording(
     video_path: str | None,
     video_url: str | None,
@@ -179,8 +219,16 @@ def assess_class_recording(
             progress(0.80, desc="Evaluating class quality...")
             yield _timing_banner() + "⏳ Evaluating class quality (analyzing audio, visuals, and teaching rubric)...", ""
 
-            response = client.models.generate_content(
-                model="gemini-3.8-flash",
+            retry_note = {"msg": ""}
+
+            def _on_retry(model_name: str, attempt: int, delay: float, switching: bool = False):
+                if switching:
+                    retry_note["msg"] = f" (`{model_name}` busy; trying fallback model...)"
+                else:
+                    retry_note["msg"] = f" (503 high demand on `{model_name}`; retry #{attempt} in {delay:.1f}s...)"
+
+            response = _generate_with_retry(
+                client=client,
                 contents=[
                     uploaded,
                     "Evaluate this online class recording for children and return a structured assessment.",
@@ -191,6 +239,7 @@ def assess_class_recording(
                     response_schema=ClassAssessment,
                     thinking_config=types.ThinkingConfig(thinking_level="LOW"),
                 ),
+                on_retry=_on_retry,
             )
 
             end_str = datetime.now().strftime("%I:%M:%S %p")
