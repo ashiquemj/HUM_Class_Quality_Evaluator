@@ -1,20 +1,15 @@
+import asyncio
+from datetime import datetime
 import os
-<<<<<<< HEAD
-import time
-=======
+from pathlib import Path
+import sys
 import tempfile
 import time
-
 import urllib.request
-from pathlib import Path
-
-import asyncio
-import sys
 
 if sys.platform.startswith("win"):
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
->>>>>>> 6115db4 (Update model with latest code)
 import gradio as gr
 from google import genai
 from google.genai import types
@@ -22,22 +17,14 @@ from pydantic import BaseModel, Field
 
 
 class DimensionFeedback(BaseModel):
-<<<<<<< HEAD
-    score: int = Field(ge=1, le=5)
-=======
     score: int = Field(ge=1, le=5, description="Score from 1 (very weak) to 5 (strong)")
->>>>>>> 6115db4 (Update model with latest code)
     observation: str
     timestamps: list[str]
 
 
 class ClassAssessment(BaseModel):
     quality_rating: str = Field(
-<<<<<<< HEAD
-        description="Must be one of: Poor, Average, Good, Excellent"
-=======
-        description="Must be strictly one of: Week, Average, Good, Excellent"
->>>>>>> 6115db4 (Update model with latest code)
+        description="Must be strictly one of: Weak, Average, Good, Excellent"
     )
     summary: str
     child_engagement: DimensionFeedback
@@ -54,12 +41,8 @@ Assess the recording holistically using BOTH audio (tone, warmth, turn-taking, p
 and visuals (screen sharing, whiteboard/activities, visual clarity, distractions).
 
 Calibration rules:
-<<<<<<< HEAD
-- Poor: Minimal two-way child engagement, confusing or disorganized delivery, or persistent audio/visual barriers blocking learning.
-=======
-- Week: Minimal two-way child engagement, confusing or disorganized delivery, or persistent audio/visual barriers blocking learning.
->>>>>>> 6115db4 (Update model with latest code)
-- Average: Mostly one-way instruction or mechanical Q&A; functional delivery but limited adaptation to the child.
+- Weak: Severe breakdowns—such as persistent unintelligible audio or broken video blocking learning, confusing or disorganized instruction, or near-total absence of student interaction or guidance.
+- Average: Core topic is covered and students respond (even briefly or mechanically, such as short answers or single moves), despite flat energy, reliance on external videos/slides, choppy transitions, or occasional dead air/waiting.
 - Good: Clear instruction, friendly tone, and active child participation with minor missed opportunities.
 - Excellent: Strong two-way interaction, warm adaptive pacing, clear scaffolding, and effective visual/screen use.
 
@@ -68,70 +51,6 @@ Always ground observations in specific behaviors and MM:SS timestamps from the r
 """
 
 
-<<<<<<< HEAD
-def assess_class_recording(video_path: str, api_key: str) -> str:
-    key = (api_key or os.getenv("GEMINI_API_KEY", "")).strip()
-    if not key:
-        return "Error: Please provide a Gemini API key or set GEMINI_API_KEY."
-    if not video_path:
-        return "Error: Please upload a class recording."
-
-    client = genai.Client(api_key=key)
-    uploaded = client.files.upload(file=video_path)
-
-    try:
-        while uploaded.state.name == "PROCESSING":
-            time.sleep(2)
-            uploaded = client.files.get(name=uploaded.name)
-
-        if uploaded.state.name != "ACTIVE":
-            return f"Error: File processing failed with state {uploaded.state.name}."
-
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=[
-                uploaded,
-                "Evaluate this online class recording for children and return a detailed assessment.",
-            ],
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
-                response_mime_type="application/json",
-                response_schema=ClassAssessment,
-                temperature=0.2,
-            ),
-        )
-        return response.text
-    finally:
-        try:
-            client.files.delete(name=uploaded.name)
-        except Exception:
-            pass
-
-
-with gr.Blocks(title="8x8 Class Quality Evaluator") as demo:
-    gr.Markdown("# Online Class Quality Evaluator")
-    gr.Markdown("Upload a class recording to classify quality (**Poor / Average / Good / Excellent**) with timestamped evidence.")
-
-    with gr.Row():
-        video_input = gr.Video(label="Class Recording (MP4 / MOV / WebM)")
-        api_key_input = gr.Textbox(
-            label="Gemini API Key (optional if set in environment)",
-            type="password",
-            placeholder="AIza...",
-        )
-
-    submit_btn = gr.Button("Assess Class", variant="primary")
-    output_json = gr.Code(label="Assessment Output (JSON)", language="json")
-
-    submit_btn.click(
-        fn=assess_class_recording,
-        inputs=[video_input, api_key_input],
-        outputs=output_json,
-    )
-
-if __name__ == "__main__":
-    demo.launch()
-=======
 def _download_video_url(url: str) -> str:
     url = url.strip()
     if not (url.startswith("http://") or url.startswith("https://")):
@@ -190,6 +109,7 @@ def _format_markdown_report(data: ClassAssessment) -> str:
 
     return "\n".join(lines)
 
+
 def assess_class_recording(
     video_path: str | None,
     video_url: str | None,
@@ -201,27 +121,43 @@ def assess_class_recording(
         yield "Error: Please provide a Gemini API key or set `GEMINI_API_KEY`.", ""
         return
 
+    start_dt = datetime.now()
+    start_str = start_dt.strftime("%I:%M:%S %p")
+    start_perf = time.perf_counter()
+
+    def _timing_banner(end_str: str | None = None, duration_sec: float | None = None) -> str:
+        if end_str is None:
+            return f"**Start Time:** `{start_str}` | **Status:** Running...\n\n---\n\n"
+        return (
+            f"**Start Time:** `{start_str}` &nbsp;|&nbsp; "
+            f"**End Time:** `{end_str}` &nbsp;|&nbsp; "
+            f"**Total Time:** `{duration_sec:.1f}s`\n\n---\n\n"
+        )
+
     downloaded_path = None
     source_path = video_path
 
     try:
         progress(0.05, desc="Preparing video source...")
-        yield "⏳ Preparing video source...", ""
+        yield _timing_banner() + "⏳ Preparing video source...", ""
 
         if not source_path and video_url and video_url.strip():
             progress(0.15, desc="Downloading video from URL...")
-            yield "⏳ Downloading video from URL...", ""
+            yield _timing_banner() + "⏳ Downloading video from URL...", ""
             downloaded_path = _download_video_url(video_url)
             source_path = downloaded_path
 
         if not source_path:
-            yield "Error: Please upload a class recording or provide a direct video URL.", ""
+            yield _timing_banner(
+                datetime.now().strftime("%I:%M:%S %p"),
+                time.perf_counter() - start_perf,
+            ) + "Error: Please upload a class recording or provide a direct video URL.", ""
             return
 
         client = genai.Client(api_key=key)
 
         progress(0.30, desc="Uploading recording to Gemini...")
-        yield "⏳ Uploading recording to Gemini (this can take 20–40s for larger videos)...", ""
+        yield _timing_banner() + "⏳ Uploading recording to Gemini (this can take 20–40s for larger videos)...", ""
         uploaded = client.files.upload(file=source_path)
 
         try:
@@ -229,16 +165,19 @@ def assess_class_recording(
             while uploaded.state.name == "PROCESSING":
                 poll_count += 1
                 progress(min(0.70, 0.35 + poll_count * 0.05), desc="Processing video on Gemini...")
-                yield f"⏳ Gemini is processing the video frames/audio (check #{poll_count})...", ""
+                yield _timing_banner() + f"⏳ Gemini is processing the video frames/audio (check #{poll_count})...", ""
                 time.sleep(2)
                 uploaded = client.files.get(name=uploaded.name)
 
             if uploaded.state.name != "ACTIVE":
-                yield f"Error: File processing failed with state `{uploaded.state.name}`.", ""
+                yield _timing_banner(
+                    datetime.now().strftime("%I:%M:%S %p"),
+                    time.perf_counter() - start_perf,
+                ) + f"Error: File processing failed with state `{uploaded.state.name}`.", ""
                 return
 
             progress(0.80, desc="Evaluating class quality...")
-            yield "⏳ Analyzing audio, visuals, and teaching rubric...", ""
+            yield _timing_banner() + "⏳ Evaluating class quality (analyzing audio, visuals, and teaching rubric)...", ""
 
             response = client.models.generate_content(
                 model="gemini-3.8-flash",
@@ -254,17 +193,22 @@ def assess_class_recording(
                 ),
             )
 
+            end_str = datetime.now().strftime("%I:%M:%S %p")
+            total_sec = time.perf_counter() - start_perf
+
             progress(1.0, desc="Done")
             raw_json = response.text or "{}"
             parsed = ClassAssessment.model_validate_json(raw_json)
-            yield _format_markdown_report(parsed), raw_json
+            yield _timing_banner(end_str, total_sec) + _format_markdown_report(parsed), raw_json
         finally:
             try:
                 client.files.delete(name=uploaded.name)
             except Exception:
                 pass
     except Exception as exc:
-        yield f"Error during assessment: `{type(exc).__name__}: {exc}`", ""
+        end_str = datetime.now().strftime("%I:%M:%S %p")
+        total_sec = time.perf_counter() - start_perf
+        yield _timing_banner(end_str, total_sec) + f"Error during assessment: `{type(exc).__name__}: {exc}`", ""
     finally:
         if downloaded_path and os.path.exists(downloaded_path):
             try:
@@ -272,15 +216,33 @@ def assess_class_recording(
             except Exception:
                 pass
 
+
+CUSTOM_CSS = """
+#report-panel,
+#report-panel .prose,
+#report-panel > div {
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+}
+#report-card {
+    padding: 16px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color-primary);
+    background: var(--background-fill-secondary);
+    overflow: visible !important;
+}
+"""
+
 with gr.Blocks(title="Class Quality Evaluator") as demo:
     gr.Markdown("# HUMANITI AI-Online Class Quality Evaluator")
     gr.Markdown(
         "Upload a class recording or enter a direct video link to classify quality "
-        "(**Week / Average / Good / Excellent**) with timestamped evidence."
+        "(**Weak / Average / Good / Excellent**) with timestamped evidence."
     )
 
-    with gr.Row():
-        with gr.Column():
+    with gr.Row(equal_height=False):
+        with gr.Column(scale=1):
             video_input = gr.Video(label="Upload Class Recording (MP4 / MOV / WebM)")
             url_input = gr.Textbox(
                 label="Or Direct Video URL (optional)",
@@ -289,12 +251,15 @@ with gr.Blocks(title="Class Quality Evaluator") as demo:
             api_key_input = gr.Textbox(
                 label="Gemini API Key (optional if set in environment)",
                 type="password",
-                placeholder="AIza...",
+                placeholder="Provide / Enter the Token",
             )
             submit_btn = gr.Button("Assess Class", variant="primary")
 
-        with gr.Column():
-            report_output = gr.Markdown(label="Assessment Report")
+        with gr.Column(scale=1, elem_id="report-card"):
+            report_output = gr.Markdown(
+                value="*Upload a class recording and click **Assess Class** to start evaluation.*",
+                elem_id="report-panel",
+            )
             with gr.Accordion("Raw Structured JSON", open=False):
                 json_output = gr.Code(label="JSON Output", language="json")
 
@@ -305,5 +270,4 @@ with gr.Blocks(title="Class Quality Evaluator") as demo:
     )
 
 if __name__ == "__main__":
-    demo.launch()
->>>>>>> 6115db4 (Update model with latest code)
+    demo.launch(css=CUSTOM_CSS)
